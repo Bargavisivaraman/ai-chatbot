@@ -97,6 +97,11 @@ async function sendMessage() {
     document.getElementById('topbarTitle').textContent = activeSession.name;
   }
 
+  // Persist the user message right away so it survives a refresh even if the
+  // request below fails.
+  saveSessions();
+  renderSessions();
+
   renderMessages();
   showTyping();
   setLoading(true);
@@ -152,7 +157,7 @@ function renderMessages() {
   if (!activeSession) return;
   const box = document.getElementById('messages');
   box.innerHTML = '';
-  activeSession.messages.forEach(msg => {
+  activeSession.messages.forEach((msg, idx) => {
     const wrap = document.createElement('div');
     wrap.className = `msg-wrap ${msg.role === 'user' ? 'user' : 'ai'}`;
     const avatar = msg.role === 'user' ? '👤' : '✦';
@@ -162,7 +167,7 @@ function renderMessages() {
       <div class="msg-content">
         <div class="msg-bubble">${content}</div>
         <div class="msg-actions">
-          <button class="msg-action-btn" onclick="copyMsg(this, \`${escAttr(msg.content)}\`)">copy</button>
+          <button class="msg-action-btn" onclick="copyMsg(this, ${idx})">copy</button>
         </div>
         <div class="msg-time">${msg.time || ''}</div>
       </div>
@@ -193,8 +198,9 @@ function formatAI(text) {
   // unordered lists
   text = text.replace(/^[\*\-] (.+)$/gm, '<li>$1</li>');
   text = text.replace(/(<li>.*<\/li>\n?)+/g, s => `<ul>${s}</ul>`);
-  // numbered lists
-  text = text.replace(/^\d+\. (.+)$/gm, '<li>$1</li>');
+  // numbered lists (distinct marker so they get wrapped in <ol>, not left bare)
+  text = text.replace(/^\d+\. (.+)$/gm, '<li-ol>$1</li-ol>');
+  text = text.replace(/(<li-ol>.*<\/li-ol>\n?)+/g, s => `<ol>${s.replace(/li-ol>/g, 'li>')}</ol>`);
   // paragraphs
   text = text.split('\n\n').map(p => p.trim() ? (p.startsWith('<') ? p : `<p>${p}</p>`) : '').join('');
   return text;
@@ -224,7 +230,9 @@ function hideTyping() {
 }
 
 // ── COPY ──
-function copyMsg(btn, text) {
+function copyMsg(btn, idx) {
+  if (!activeSession || !activeSession.messages[idx]) return;
+  const text = activeSession.messages[idx].content;
   navigator.clipboard.writeText(text).then(() => {
     btn.textContent = 'copied!';
     setTimeout(() => btn.textContent = 'copy', 2000);
@@ -274,7 +282,6 @@ function showToast(msg) {
 
 function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 function escHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-function escAttr(s) { return s.replace(/`/g,"'").replace(/\\/g,'\\\\'); }
 
 // ── THEME TOGGLE ──
 function toggleTheme() {
