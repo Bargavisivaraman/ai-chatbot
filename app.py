@@ -14,7 +14,9 @@ app = Flask(__name__)
 # Or replace the line below directly (not recommended for production)
 from dotenv import load_dotenv
 load_dotenv()
-client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+_api_key = os.environ.get("OPENAI_API_KEY")
+# Don't crash at import time when the key isn't set yet — fail per-request instead.
+client = OpenAI(api_key=_api_key) if _api_key else None
 
 
 SYSTEM_PROMPT = """You are Cleo, a warm, witty, and genuinely helpful AI assistant built by Bargavi Sivaraman.
@@ -44,9 +46,22 @@ def chat():
     if not messages:
         return jsonify({"error": "No messages provided"}), 400
 
-    # Build messages array for OpenAI
+    if client is None:
+        return jsonify({"error": "Server is not configured with an OpenAI API key"}), 503
+
+    # Build messages array for OpenAI — only well-formed user/assistant turns,
+    # so a malformed entry can't crash the endpoint or inject a system role.
     openai_messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    openai_messages += [{"role": m["role"], "content": m["content"]} for m in messages]
+    for m in messages:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        content = m.get("content")
+        if role in ("user", "assistant") and isinstance(content, str):
+            openai_messages.append({"role": role, "content": content})
+
+    if len(openai_messages) == 1:
+        return jsonify({"error": "No valid messages provided"}), 400
 
     try:
         response = client.chat.completions.create(
@@ -59,7 +74,10 @@ def chat():
         return jsonify({"reply": reply})
 
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        # Log the real error server-side; don't leak provider details (key
+        # fragments, account info) to the browser.
+        print(f"[chat] OpenAI request failed: {e}", flush=True)
+        return jsonify({"error": "The AI service is unavailable right now. Please try again."}), 502
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
